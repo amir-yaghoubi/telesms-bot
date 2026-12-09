@@ -218,6 +218,9 @@ fn path_error_is_stale(err: &ModemError) -> bool {
         ModemError::Failed(s) => {
             s.contains("UnknownObject")
                 || s.contains("org.freedesktop.ModemManager1.Error.Core.NotFound")
+                // GDBus reports a removed object path as UnknownMethod with
+                // this message, e.g. after the stick re-enumerates as Modem/N+1.
+                || s.contains("Object does not exist at path")
         }
     }
 }
@@ -894,6 +897,32 @@ mod tests {
             "org.freedesktop.DBus.Error.UnknownObject".into()
         )));
         assert!(cache.hit().is_none());
+    }
+
+    #[test]
+    fn removed_modem_object_invalidates_cache() {
+        // What ModemManager (GDBus) returns once the stick re-enumerates and
+        // the old Modem/N object is gone.
+        let cache = PathCache::new();
+        cache.store(sample_path());
+        assert!(cache.invalidate_if_stale(&ModemError::Failed(
+            "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist at path \
+             \u{201c}/org/freedesktop/ModemManager1/Modem/0\u{201d}"
+                .into()
+        )));
+        assert!(cache.hit().is_none());
+    }
+
+    #[test]
+    fn unknown_method_on_live_object_keeps_cache() {
+        let cache = PathCache::new();
+        cache.store(sample_path());
+        assert!(!cache.invalidate_if_stale(&ModemError::Failed(
+            "org.freedesktop.DBus.Error.UnknownMethod: No such interface \
+             \u{201c}org.freedesktop.ModemManager1.Modem.Voice\u{201d}"
+                .into()
+        )));
+        assert!(cache.hit().is_some());
     }
 
     #[tokio::test]
